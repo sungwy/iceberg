@@ -455,6 +455,11 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
     return true;
   }
 
+  @Override
+  protected boolean supportsUnregister() {
+    return true;
+  }
+
   /* RESTCatalog specific tests */
 
   @Test
@@ -4330,6 +4335,70 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
       Awaitility.await("table FileIOs get closed")
           .atMost(5, TimeUnit.SECONDS)
           .untilAsserted(() -> tableFileIOs.forEach(fileIO -> Mockito.verify(fileIO).close()));
+    }
+  }
+
+  @Test
+  void unregisterTableBuildsFileIOForTheContext() throws IOException {
+    List<Pair<SessionCatalog.SessionContext, FileIO>> builtFileIOs = new CopyOnWriteArrayList<>();
+    SessionCatalog.SessionContext context =
+        new SessionCatalog.SessionContext(
+            UUID.randomUUID().toString(), "user", ImmutableMap.of(), ImmutableMap.of());
+
+    try (RESTCatalog catalog =
+        catalog(
+            new RESTCatalogAdapter(backendCatalog),
+            clientBuilder ->
+                new RESTSessionCatalog(
+                    clientBuilder,
+                    (ioContext, properties) -> {
+                      FileIO fileIO = new InMemoryFileIO();
+                      fileIO.initialize(properties);
+                      builtFileIOs.add(Pair.of(ioContext, fileIO));
+                      return fileIO;
+                    }))) {
+      catalog.createNamespace(NS);
+      catalog.createTable(TABLE, SCHEMA);
+      int buildsBeforeUnregister = builtFileIOs.size();
+
+      Table unregistered = catalog.sessionCatalog().unregisterTable(context, TABLE);
+
+      assertThat(builtFileIOs).hasSize(buildsBeforeUnregister + 1);
+      Pair<SessionCatalog.SessionContext, FileIO> unregisterBuild =
+          builtFileIOs.get(buildsBeforeUnregister);
+      assertThat(unregisterBuild.first()).isSameAs(context);
+      assertThat(unregistered.io()).isSameAs(unregisterBuild.second());
+    }
+  }
+
+  @Test
+  void unregisterTableKeepsTableWhenFileIOFails() throws IOException {
+    SessionCatalog.SessionContext context =
+        new SessionCatalog.SessionContext(
+            UUID.randomUUID().toString(), "user", ImmutableMap.of(), ImmutableMap.of());
+
+    try (RESTCatalog catalog =
+        catalog(
+            new RESTCatalogAdapter(backendCatalog),
+            clientBuilder ->
+                new RESTSessionCatalog(
+                    clientBuilder,
+                    (ioContext, properties) -> {
+                      if (ioContext == context) {
+                        throw new IllegalStateException("Cannot build FileIO");
+                      }
+
+                      FileIO fileIO = new InMemoryFileIO();
+                      fileIO.initialize(properties);
+                      return fileIO;
+                    }))) {
+      catalog.createNamespace(NS);
+      catalog.createTable(TABLE, SCHEMA);
+
+      assertThatThrownBy(() -> catalog.sessionCatalog().unregisterTable(context, TABLE))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("Cannot build FileIO");
+      assertThat(catalog.tableExists(TABLE)).isTrue();
     }
   }
 

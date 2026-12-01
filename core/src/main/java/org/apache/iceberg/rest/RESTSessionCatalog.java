@@ -111,6 +111,7 @@ import org.apache.iceberg.rest.responses.LoadViewResponse;
 import org.apache.iceberg.rest.responses.UnregisterTableResponse;
 import org.apache.iceberg.rest.responses.UpdateNamespacePropertiesResponse;
 import org.apache.iceberg.util.EnvironmentUtil;
+import org.apache.iceberg.util.Exceptions;
 import org.apache.iceberg.util.PropertyUtil;
 import org.apache.iceberg.view.BaseView;
 import org.apache.iceberg.view.ImmutableSQLViewRepresentation;
@@ -850,6 +851,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     Endpoint.check(endpoints, Endpoint.V1_UNREGISTER_TABLE);
     checkIdentifierIsValid(identifier);
 
+    FileIO tableIO = null == ioBuilder ? io : newFileIO(context, properties());
     try {
       AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
       UnregisterTableResponse response =
@@ -861,8 +863,18 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
                   UnregisterTableResponse.class,
                   mutationHeaders,
                   ErrorHandlers.tableErrorHandler());
-      StaticTableOperations ops = new StaticTableOperations(response.metadata(), io);
+      StaticTableOperations ops = new StaticTableOperations(response.metadata(), tableIO);
+      if (tableIO != io) {
+        fileIOTracker.track(ops);
+      }
+
       return new BaseTable(ops, identifier.name());
+    } catch (RuntimeException e) {
+      if (tableIO != io) {
+        Exceptions.suppressAndThrow(e, tableIO::close);
+      }
+
+      throw e;
     } finally {
       invalidateTable(context, identifier);
     }
