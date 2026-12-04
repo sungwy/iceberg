@@ -46,4 +46,15 @@ public final class AuthProperties {
 
   public static final String SIGV4_DELEGATE_AUTH_TYPE = "rest.auth.sigv4.delegate-auth-type";
   public static final String SIGV4_DELEGATE_AUTH_TYPE_DEFAULT = AUTH_TYPE_OAUTH2;
+
+  /**
+   * How an {@link AuthManager} reacts when its inputs carry more than one credential it would use:
+   * {@link #CREDENTIAL_CONFLICT_WARN} logs an error naming the conflicting keys and keeps the
+   * manager's precedence, {@link #CREDENTIAL_CONFLICT_FAIL} throws.
+   */
+  public static final String CREDENTIAL_CONFLICT = "rest.auth.credential-conflict";
+
+  public static final String CREDENTIAL_CONFLICT_WARN = "warn";
+  public static final String CREDENTIAL_CONFLICT_FAIL = "fail";
+  public static final String CREDENTIAL_CONFLICT_DEFAULT = CREDENTIAL_CONFLICT_WARN;
 }
