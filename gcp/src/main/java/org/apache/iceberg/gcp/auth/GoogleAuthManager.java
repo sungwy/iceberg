@@ -29,7 +29,6 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.catalog.SessionCatalog;
@@ -41,7 +40,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Strings;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.rest.RESTClient;
 import org.apache.iceberg.rest.auth.AuthManager;
-import org.apache.iceberg.rest.auth.AuthProperties;
+import org.apache.iceberg.rest.auth.AuthManagers;
 import org.apache.iceberg.rest.auth.AuthSession;
 import org.apache.iceberg.rest.auth.AuthSessionCache;
 import org.apache.iceberg.util.PropertyUtil;
@@ -78,6 +77,10 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Settings are read once, from the properties of the first {@code initSession} or {@code
  * catalogSession} call. Settings in session contexts are never read.
+ *
+ * <p>FileIO properties read by this manager: {@code gcp.auth.sts.subject-token}. To give a
+ * context's FileIOs the context's subject token, map it with {@code
+ * rest.auth.file-io.credential.gcp.auth.sts.subject-token=gcp.auth.sts.subject-token}.
  */
 public class GoogleAuthManager implements AuthManager {
   private static final Logger LOG = LoggerFactory.getLogger(GoogleAuthManager.class);
@@ -135,7 +138,7 @@ public class GoogleAuthManager implements AuthManager {
             ? ImmutableList.of()
             : ImmutableList.copyOf(SPLITTER.splitToList(scopesString));
     initializeSts(properties);
-    boolean failOnConflict = failOnCredentialConflict(properties);
+    boolean failOnConflict = AuthManagers.failOnCredentialConflict(properties);
 
     String subjectToken = properties.get(STS_SUBJECT_TOKEN);
     if (subjectToken != null) {
@@ -218,26 +221,6 @@ public class GoogleAuthManager implements AuthManager {
     }
 
     this.initialized = true;
-  }
-
-  private static boolean failOnCredentialConflict(Map<String, String> properties) {
-    String mode =
-        properties
-            .getOrDefault(
-                AuthProperties.CREDENTIAL_CONFLICT, AuthProperties.CREDENTIAL_CONFLICT_DEFAULT)
-            .toLowerCase(Locale.ROOT);
-    return switch (mode) {
-      case AuthProperties.CREDENTIAL_CONFLICT_WARN -> false;
-      case AuthProperties.CREDENTIAL_CONFLICT_FAIL -> true;
-      default ->
-          throw new IllegalArgumentException(
-              String.format(
-                  "Invalid %s: %s, expected %s or %s",
-                  AuthProperties.CREDENTIAL_CONFLICT,
-                  mode,
-                  AuthProperties.CREDENTIAL_CONFLICT_WARN,
-                  AuthProperties.CREDENTIAL_CONFLICT_FAIL));
-    };
   }
 
   private static void reportConflict(boolean failOnConflict, String credentialProperty) {

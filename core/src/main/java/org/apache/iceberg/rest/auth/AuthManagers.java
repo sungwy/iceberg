@@ -132,4 +132,33 @@ public class AuthManagers {
 
     return authManager;
   }
+
+  /**
+   * Returns whether {@link AuthProperties#CREDENTIAL_CONFLICT} selects failing on a credential
+   * conflict.
+   *
+   * @param properties properties that may set {@link AuthProperties#CREDENTIAL_CONFLICT}.
+   * @return true for {@link AuthProperties#CREDENTIAL_CONFLICT_FAIL}, false for {@link
+   *     AuthProperties#CREDENTIAL_CONFLICT_WARN} or when the property is not set.
+   * @throws IllegalArgumentException if the property has any other value.
+   */
+  public static boolean failOnCredentialConflict(Map<String, String> properties) {
+    String mode =
+        properties
+            .getOrDefault(
+                AuthProperties.CREDENTIAL_CONFLICT, AuthProperties.CREDENTIAL_CONFLICT_DEFAULT)
+            .toLowerCase(Locale.ROOT);
+    return switch (mode) {
+      case AuthProperties.CREDENTIAL_CONFLICT_WARN -> false;
+      case AuthProperties.CREDENTIAL_CONFLICT_FAIL -> true;
+      default ->
+          throw new IllegalArgumentException(
+              String.format(
+                  "Invalid %s: %s, expected %s or %s",
+                  AuthProperties.CREDENTIAL_CONFLICT,
+                  mode,
+                  AuthProperties.CREDENTIAL_CONFLICT_WARN,
+                  AuthProperties.CREDENTIAL_CONFLICT_FAIL));
+    };
+  }
 }

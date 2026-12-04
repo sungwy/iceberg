@@ -29,6 +29,14 @@ import org.apache.iceberg.rest.RESTClient;
  *
  * <p>Managers are usually stateful and may require initialization and cleanup. The manager is
  * created by the catalog and is closed when the catalog is closed.
+ *
+ * <p>Each session authenticates requests with one credential, taken from exactly one of the
+ * method's inputs: the properties, the context's credentials, or the parent session. A credential
+ * the manager loads itself when the properties name none counts as coming from the properties.
+ * Sessions renew only by exchanging that credential. When the inputs carry more than one credential
+ * the manager would use, the manager reports a conflict as {@link
+ * AuthProperties#CREDENTIAL_CONFLICT} selects. Implementations document the FileIO property keys
+ * they read.
  */
 public interface AuthManager extends AutoCloseable {
 
@@ -79,10 +87,12 @@ public interface AuthManager extends AutoCloseable {
   /**
    * Returns a session for a specific context.
    *
-   * <p>If the context requires a specific {@link AuthSession}, this method should return a new
-   * {@link AuthSession} instance, otherwise it should return the parent session.
+   * <p>Returns the parent session only when the context's credentials are empty. When the parent is
+   * returned for a context with credentials, the catalog reports a conflict as {@link
+   * AuthProperties#CREDENTIAL_CONFLICT} selects.
    *
-   * <p>This method cannot return null. By default, it returns the parent session.
+   * <p>This method cannot return null. By default, it returns the parent session, which the catalog
+   * reports as a conflict for a context with credentials.
    *
    * <p>Implementors should cache contextual sessions internally, as the catalog will not cache
    * them. Also, the owning catalog never closes contextual sessions; implementations should manage

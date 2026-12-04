@@ -57,4 +57,12 @@ public final class AuthProperties {
   public static final String CREDENTIAL_CONFLICT_WARN = "warn";
   public static final String CREDENTIAL_CONFLICT_FAIL = "fail";
   public static final String CREDENTIAL_CONFLICT_DEFAULT = CREDENTIAL_CONFLICT_WARN;
+
+  /**
+   * Prefix of the client properties that map context credentials to FileIO properties: {@code
+   * rest.auth.file-io.credential.<property-key>=<context-credential-key>} copies the context
+   * credential into the properties of every FileIO built for that context. A context without the
+   * credential gets the property with an empty value.
+   */
+  public static final String FILE_IO_CREDENTIAL_PREFIX = "rest.auth.file-io.credential.";
 }

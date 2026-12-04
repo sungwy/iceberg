@@ -26,10 +26,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -87,6 +89,7 @@ import org.apache.iceberg.rest.RESTCatalogProperties.SnapshotMode;
 import org.apache.iceberg.rest.RESTTableCache.TableWithETag;
 import org.apache.iceberg.rest.auth.AuthManager;
 import org.apache.iceberg.rest.auth.AuthManagers;
+import org.apache.iceberg.rest.auth.AuthProperties;
 import org.apache.iceberg.rest.auth.AuthSession;
 import org.apache.iceberg.rest.credentials.Credential;
 import org.apache.iceberg.rest.requests.CommitTransactionRequest;
@@ -181,6 +184,9 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
   private KeyManagementClient keyManagementClient = null;
   private String namespaceSeparator = null;
   private ScanPlanningMode clientScanPlanningMode = null;
+  private Map<String, String> fileIOCredentials = ImmutableMap.of();
+  private boolean failOnCredentialConflict = false;
+  private final AtomicBoolean credentialConflictLogged = new AtomicBoolean(false);
 
   private RESTTableCache tableCache;
 
@@ -209,6 +215,8 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     // note that this is only done for local config properties and not for properties from the
     // catalog service
     Map<String, String> props = EnvironmentUtil.resolveAll(unresolved);
+    this.fileIOCredentials = fileIOCredentials(props);
+    this.failOnCredentialConflict = AuthManagers.failOnCredentialConflict(props);
 
     this.closeables = new CloseableGroup();
 
@@ -351,7 +359,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
 
     do {
       queryParams.put("pageToken", pageToken);
-      AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+      AuthSession contextualSession = contextualSession(context);
       ListTablesResponse response =
           client
               .withAuthSession(contextualSession)
@@ -374,7 +382,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     checkIdentifierIsValid(identifier);
 
     try {
-      AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+      AuthSession contextualSession = contextualSession(context);
       client
           .withAuthSession(contextualSession)
           .delete(
@@ -393,7 +401,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     checkIdentifierIsValid(identifier);
 
     try {
-      AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+      AuthSession contextualSession = contextualSession(context);
       client
           .withAuthSession(contextualSession)
           .delete(
@@ -420,7 +428,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
         RenameTableRequest.builder().withSource(from).withDestination(to).build();
 
     // for now, ignore the response because there is no way to return it
-    AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+    AuthSession contextualSession = contextualSession(context);
     client
         .withAuthSession(contextualSession)
         .post(paths.rename(), request, null, mutationHeaders, ErrorHandlers.tableErrorHandler());
@@ -433,7 +441,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     try {
       checkIdentifierIsValid(identifier);
       if (endpoints.contains(Endpoint.V1_TABLE_EXISTS)) {
-        AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+        AuthSession contextualSession = contextualSession(context);
         client
             .withAuthSession(contextualSession)
             .head(paths.table(identifier), Map.of(), ErrorHandlers.tableErrorHandler());
@@ -466,7 +474,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
       Map<String, String> headers,
       Consumer<Map<String, String>> responseHeaders) {
     Endpoint.check(endpoints, Endpoint.V1_LOAD_TABLE);
-    AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+    AuthSession contextualSession = contextualSession(context);
     return client
         .withAuthSession(contextualSession)
         .get(
@@ -573,7 +581,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
 
     TableIdentifier finalIdentifier = loadedIdent;
     Map<String, String> tableConf = response.config();
-    AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+    AuthSession contextualSession = contextualSession(context);
     AuthSession tableSession =
         authManager.tableSession(finalIdentifier, tableConf, contextualSession);
     TableMetadata tableMetadata;
@@ -788,7 +796,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
             .overwrite(overwrite)
             .build();
 
-    AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+    AuthSession contextualSession = contextualSession(context);
     LoadTableResponse response =
         client
             .withAuthSession(contextualSession)
@@ -851,7 +859,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     checkIdentifierIsValid(identifier);
 
     try {
-      AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+      AuthSession contextualSession = contextualSession(context);
       UnregisterTableResponse response =
           client
               .withAuthSession(contextualSession)
@@ -876,7 +884,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
         CreateNamespaceRequest.builder().withNamespace(namespace).setProperties(metadata).build();
 
     // for now, ignore the response because there is no way to return it
-    AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+    AuthSession contextualSession = contextualSession(context);
     client
         .withAuthSession(contextualSession)
         .post(
@@ -906,7 +914,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
 
     do {
       queryParams.put("pageToken", pageToken);
-      AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+      AuthSession contextualSession = contextualSession(context);
       ListNamespacesResponse response =
           client
               .withAuthSession(contextualSession)
@@ -928,7 +936,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     try {
       checkNamespaceIsValid(namespace);
       if (endpoints.contains(Endpoint.V1_NAMESPACE_EXISTS)) {
-        AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+        AuthSession contextualSession = contextualSession(context);
         client
             .withAuthSession(contextualSession)
             .head(paths.namespace(namespace), Map.of(), ErrorHandlers.namespaceErrorHandler());
@@ -948,7 +956,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     checkNamespaceIsValid(ns);
 
     // TODO: rename to LoadNamespaceResponse?
-    AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+    AuthSession contextualSession = contextualSession(context);
     GetNamespaceResponse response =
         client
             .withAuthSession(contextualSession)
@@ -966,7 +974,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     checkNamespaceIsValid(ns);
 
     try {
-      AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+      AuthSession contextualSession = contextualSession(context);
       client
           .withAuthSession(contextualSession)
           .delete(
@@ -989,7 +997,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     UpdateNamespacePropertiesRequest request =
         UpdateNamespacePropertiesRequest.builder().updateAll(updates).removeAll(removals).build();
 
-    AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+    AuthSession contextualSession = contextualSession(context);
     UpdateNamespacePropertiesResponse response =
         client
             .withAuthSession(contextualSession)
@@ -1102,7 +1110,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
               .setProperties(propertiesBuilder.buildKeepingLast())
               .build();
 
-      AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+      AuthSession contextualSession = contextualSession(context);
       LoadTableResponse response =
           client
               .withAuthSession(contextualSession)
@@ -1155,7 +1163,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
       String fullName = fullTableName(ident);
 
       Map<String, String> tableConf = response.config();
-      AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+      AuthSession contextualSession = contextualSession(context);
       AuthSession tableSession = authManager.tableSession(ident, tableConf, contextualSession);
       TableMetadata meta = response.tableMetadata();
 
@@ -1197,7 +1205,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
       String fullName = fullTableName(ident);
 
       Map<String, String> tableConf = response.config();
-      AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+      AuthSession contextualSession = contextualSession(context);
       AuthSession tableSession = authManager.tableSession(ident, tableConf, contextualSession);
       TableMetadata base = response.tableMetadata();
 
@@ -1286,7 +1294,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
               .setProperties(tableProperties)
               .build();
 
-      AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+      AuthSession contextualSession = contextualSession(context);
       return client
           .withAuthSession(contextualSession)
           .post(
@@ -1347,8 +1355,9 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
 
   private FileIO newFileIO(
       SessionContext context, Map<String, String> properties, List<Credential> storageCredentials) {
+    Map<String, String> fileIOProperties = withContextCredentials(context, properties);
     if (null != ioBuilder) {
-      FileIO fileIO = ioBuilder.apply(context, properties);
+      FileIO fileIO = ioBuilder.apply(context, fileIOProperties);
       if (!storageCredentials.isEmpty()
           && fileIO instanceof SupportsStorageCredentials ioWithCredentials) {
         ioWithCredentials.setCredentials(
@@ -1358,15 +1367,72 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
       }
       return fileIO;
     } else {
-      String ioImpl = properties.getOrDefault(CatalogProperties.FILE_IO_IMPL, DEFAULT_FILE_IO_IMPL);
+      String ioImpl =
+          fileIOProperties.getOrDefault(CatalogProperties.FILE_IO_IMPL, DEFAULT_FILE_IO_IMPL);
       return CatalogUtil.loadFileIO(
           ioImpl,
-          properties,
+          fileIOProperties,
           conf,
           storageCredentials.stream()
               .map(c -> StorageCredential.create(c.prefix(), c.config()))
               .collect(Collectors.toList()));
     }
+  }
+
+  private static Map<String, String> fileIOCredentials(Map<String, String> clientProperties) {
+    Map<String, String> mapping =
+        PropertyUtil.propertiesWithPrefix(
+            clientProperties, AuthProperties.FILE_IO_CREDENTIAL_PREFIX);
+    mapping.forEach(
+        (propertyKey, credentialKey) -> {
+          Preconditions.checkArgument(
+              !propertyKey.isEmpty(),
+              "Invalid %s: empty FileIO property key",
+              AuthProperties.FILE_IO_CREDENTIAL_PREFIX);
+          Preconditions.checkArgument(
+              !Strings.isNullOrEmpty(credentialKey),
+              "Invalid %s%s: empty context credential key",
+              AuthProperties.FILE_IO_CREDENTIAL_PREFIX,
+              propertyKey);
+        });
+    return ImmutableMap.copyOf(mapping);
+  }
+
+  private Map<String, String> withContextCredentials(
+      SessionContext context, Map<String, String> properties) {
+    if (fileIOCredentials.isEmpty()) {
+      return properties;
+    }
+
+    Map<String, String> credentials =
+        context.credentials() != null ? context.credentials() : ImmutableMap.of();
+    ImmutableMap.Builder<String, String> builder =
+        ImmutableMap.<String, String>builder().putAll(properties);
+    fileIOCredentials.forEach(
+        (propertyKey, credentialKey) ->
+            builder.put(propertyKey, credentials.getOrDefault(credentialKey, "")));
+    return builder.buildKeepingLast();
+  }
+
+  private AuthSession contextualSession(SessionContext context) {
+    AuthSession session = authManager.contextualSession(context, catalogAuth);
+    Map<String, String> credentials = context.credentials();
+    if (session == catalogAuth && credentials != null && !credentials.isEmpty()) {
+      String message =
+          String.format(
+              "Credential conflict: %s returned the catalog session for a context with"
+                  + " credentials %s",
+              authManager.getClass().getName(), new TreeSet<>(credentials.keySet()));
+      if (failOnCredentialConflict) {
+        throw new IllegalStateException(message);
+      }
+
+      if (credentialConflictLogged.compareAndSet(false, true)) {
+        LOG.error("{}", message);
+      }
+    }
+
+    return session;
   }
 
   private FileIO tableFileIO(
@@ -1381,7 +1447,8 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
         tableConf.isEmpty()
             && ioBuilder == null
             && storageCredentials.isEmpty()
-            && remoteSigningConfig.isEmpty();
+            && remoteSigningConfig.isEmpty()
+            && fileIOCredentials.isEmpty();
 
     if (canReuseCatalogIO) {
       return io;
@@ -1568,7 +1635,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
           UpdateTableRequest.create(commit.identifier(), commit.requirements(), commit.updates()));
     }
 
-    AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+    AuthSession contextualSession = contextualSession(context);
     client
         .withAuthSession(contextualSession)
         .post(
@@ -1595,7 +1662,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
 
     do {
       queryParams.put("pageToken", pageToken);
-      AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+      AuthSession contextualSession = contextualSession(context);
       ListTablesResponse response =
           client
               .withAuthSession(contextualSession)
@@ -1617,7 +1684,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     try {
       checkViewIdentifierIsValid(identifier);
       if (endpoints.contains(Endpoint.V1_VIEW_EXISTS)) {
-        AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+        AuthSession contextualSession = contextualSession(context);
         client
             .withAuthSession(contextualSession)
             .head(paths.view(identifier), Map.of(), ErrorHandlers.viewErrorHandler());
@@ -1649,7 +1716,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
 
     checkViewIdentifierIsValid(identifier);
 
-    AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+    AuthSession contextualSession = contextualSession(context);
     LoadViewResponse response =
         client
             .withAuthSession(contextualSession)
@@ -1687,7 +1754,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     checkViewIdentifierIsValid(identifier);
 
     try {
-      AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+      AuthSession contextualSession = contextualSession(context);
       client
           .withAuthSession(contextualSession)
           .delete(paths.view(identifier), null, mutationHeaders, ErrorHandlers.viewErrorHandler());
@@ -1706,7 +1773,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     RenameTableRequest request =
         RenameTableRequest.builder().withSource(from).withDestination(to).build();
 
-    AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+    AuthSession contextualSession = contextualSession(context);
     client
         .withAuthSession(contextualSession)
         .post(paths.renameView(), request, null, mutationHeaders, ErrorHandlers.viewErrorHandler());
@@ -1729,7 +1796,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
             .metadataLocation(metadataFileLocation)
             .build();
 
-    AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+    AuthSession contextualSession = contextualSession(context);
     LoadViewResponse response =
         client
             .withAuthSession(contextualSession)
@@ -1884,7 +1951,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
               .properties(properties)
               .build();
 
-      AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+      AuthSession contextualSession = contextualSession(context);
       LoadViewResponse response =
           client
               .withAuthSession(contextualSession)
@@ -1936,7 +2003,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
                   "Unable to load view %s.%s: Server does not support endpoint %s",
                   name(), identifier, Endpoint.V1_LOAD_VIEW));
 
-      AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+      AuthSession contextualSession = contextualSession(context);
       return client
           .withAuthSession(contextualSession)
           .get(
@@ -1987,7 +2054,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
       ViewMetadata replacement = builder.build();
 
       Map<String, String> tableConf = response.config();
-      AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
+      AuthSession contextualSession = contextualSession(context);
       AuthSession tableSession = authManager.tableSession(identifier, tableConf, contextualSession);
       RESTViewOperations ops =
           newViewOps(

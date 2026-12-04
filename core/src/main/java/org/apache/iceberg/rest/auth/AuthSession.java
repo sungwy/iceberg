@@ -26,6 +26,8 @@ import org.apache.iceberg.rest.HTTPRequest;
  * <p>Authentication sessions are usually immutable, but may hold resources that need to be released
  * when the session is no longer needed. Implementations should override {@link #close()} to release
  * any resources.
+ *
+ * <p>A session renews only by exchanging the credential it was created with.
  */
 public interface AuthSession extends AutoCloseable {
 

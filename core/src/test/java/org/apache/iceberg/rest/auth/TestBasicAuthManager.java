@@ -22,10 +22,36 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Map;
+import org.apache.iceberg.catalog.SessionCatalog.SessionContext;
 import org.apache.iceberg.rest.HTTPHeaders;
 import org.junit.jupiter.api.Test;
 
-class TestBasicAuthManager {
+class TestBasicAuthManager extends AuthManagerTests<BasicAuthManager> {
+
+  @Override
+  protected BasicAuthManager newManager() {
+    return new BasicAuthManager("test");
+  }
+
+  @Override
+  protected Map<String, String> catalogProperties() {
+    return Map.of(AuthProperties.BASIC_USERNAME, "alice", AuthProperties.BASIC_PASSWORD, "secret");
+  }
+
+  @Override
+  protected Map<String, String> conflictingProperties() {
+    return null;
+  }
+
+  @Override
+  protected SessionContext contextWithCredential() {
+    return new SessionContext("session", "bob", Map.of("token", "bob-token"), Map.of());
+  }
+
+  @Override
+  protected boolean readsContextCredentials() {
+    return false;
+  }
 
   @Test
   void missingUsername() {
