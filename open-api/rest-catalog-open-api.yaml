@@ -1106,13 +1106,13 @@ paths:
 
 
         The response may include a read-restrictions field. A reader that supports read
-        restrictions must fail any read against the loaded table that cannot apply a returned
-        restriction in full. This includes unrecognized action or expression types, and actions
-        whose definition cannot be loaded, parsed, or evaluated. These restrictions apply to every
-        read performed using this response (including subsequent planTableScan and fetchScanTasks
-        calls), but subsequent requests or requests made from a different authentication scope
-        may have different restrictions. The response should not be cached outside of the
-        authenticated scope.
+        restrictions must fail any read against the loaded table that cannot apply in full a
+        returned restriction that applies to that read. This includes unrecognized action or
+        expression types, and actions whose definition cannot be loaded, parsed, or evaluated.
+        These restrictions apply to every read performed using this response (including
+        subsequent planTableScan and fetchScanTasks calls), but subsequent requests or requests
+        made from a different authentication scope may have different restrictions. The response
+        should not be cached outside of the authenticated scope.
       parameters:
         - $ref: '#/components/parameters/data-access'
         - name: If-None-Match
@@ -3968,17 +3968,25 @@ components:
               in required-column-projections. If a duplicate field-id appears, the reader
               must fail the query.
 
-            4. A server must not return a projection that targets a map's key field-id;
-              a reader that receives one must fail the query. Applying an action to keys
-              can produce duplicate or null keys, which readers silently coalesce or
-              reject, causing data loss.
+            4. A server must not return a projection that targets a map's key field-id or
+              any field-id nested within the key at any depth; a reader that receives one
+              must fail the query. Applying an action to keys can produce duplicate or null
+              keys, which readers silently coalesce or reject, causing data loss.
 
             5. A reader must enforce projections on the columns it is actually reading.
-              Projections referencing columns that are not being read do not apply.
+              Projections referencing columns that are not being read do not apply. A
+              reader may still fail the query when such a projection names an action it
+              does not recognize, or an action whose "Applicable to" set does not include
+              the column's type.
 
             6. A server must not return projections on both a nested-typed field
               (struct, list, or map) and any field-id nested within it at any depth.
               A reader that receives such a response must fail the query.
+
+            7. A projection whose field-id appears in none of the table's schemas is
+              invalid; a reader that receives one must fail the query. A projection whose
+              field-id appears only in an earlier schema references a column that is not
+              being read, and does not apply.
           type: array
           items:
             $ref: '#/components/schemas/Action'
