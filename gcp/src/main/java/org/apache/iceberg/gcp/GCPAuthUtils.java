@@ -22,6 +22,7 @@ import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.OAuth2Credentials;
 import com.google.auth.oauth2.OAuth2CredentialsWithRefresh;
 import java.util.Optional;
+import org.apache.iceberg.catalog.SessionCatalog.SessionContext;
 import org.apache.iceberg.gcp.gcs.OAuth2RefreshCredentialsHandler;
 import org.apache.iceberg.io.CloseableGroup;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
@@ -32,6 +33,15 @@ public final class GCPAuthUtils {
 
   public static OAuth2Credentials oauth2CredentialsFromGcpProperties(
       GCPProperties gcpProperties, CloseableGroup closeableGroup) {
+    return oauth2CredentialsFromGcpProperties(gcpProperties, closeableGroup, null);
+  }
+
+  /**
+   * Creates credentials from an OAuth2 token. Requests to refresh the token are authenticated with
+   * the session context, unless it is null.
+   */
+  public static OAuth2Credentials oauth2CredentialsFromGcpProperties(
+      GCPProperties gcpProperties, CloseableGroup closeableGroup, SessionContext sessionContext) {
 
     Optional<String> optionalToken = gcpProperties.oauth2Token();
     Preconditions.checkState(
@@ -48,7 +58,7 @@ public final class GCPAuthUtils {
           closeableGroup,
           "Must specify a closeable group that handles closure of refresh handler.");
       OAuth2RefreshCredentialsHandler oAuthRefreshHandler =
-          OAuth2RefreshCredentialsHandler.create(gcpProperties.properties());
+          OAuth2RefreshCredentialsHandler.create(gcpProperties.properties(), sessionContext);
       closeableGroup.addCloseable(oAuthRefreshHandler);
 
       return OAuth2CredentialsWithRefresh.newBuilder()

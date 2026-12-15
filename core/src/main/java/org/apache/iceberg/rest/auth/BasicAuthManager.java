@@ -19,6 +19,8 @@
 package org.apache.iceberg.rest.auth;
 
 import java.util.Map;
+import org.apache.iceberg.catalog.SessionCatalog.SessionContext;
+import org.apache.iceberg.exceptions.NotAuthorizedException;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.rest.HTTPHeaders;
 import org.apache.iceberg.rest.RESTClient;
@@ -40,6 +42,34 @@ public final class BasicAuthManager implements AuthManager {
         properties.containsKey(AuthProperties.BASIC_PASSWORD),
         "Invalid password: missing required property %s",
         AuthProperties.BASIC_PASSWORD);
+    return newSession(properties);
+  }
+
+  @Override
+  public AuthSession contextualSession(SessionContext context, AuthSession parent) {
+    return hasCredentials(context) ? newSession(context.credentials()) : parent;
+  }
+
+  @Override
+  public AuthSession contextualSession(
+      RESTClient sharedClient, Map<String, String> properties, SessionContext context) {
+    if (!hasCredentials(context)) {
+      throw new NotAuthorizedException(
+          "Cannot authenticate session %s: its context has no %s and %s",
+          context.sessionId(), AuthProperties.BASIC_USERNAME, AuthProperties.BASIC_PASSWORD);
+    }
+
+    return newSession(context.credentials());
+  }
+
+  private static boolean hasCredentials(SessionContext context) {
+    Map<String, String> credentials = context.credentials();
+    return credentials != null
+        && credentials.containsKey(AuthProperties.BASIC_USERNAME)
+        && credentials.containsKey(AuthProperties.BASIC_PASSWORD);
+  }
+
+  private static AuthSession newSession(Map<String, String> properties) {
     String username = properties.get(AuthProperties.BASIC_USERNAME);
     String password = properties.get(AuthProperties.BASIC_PASSWORD);
     String credentials = username + ":" + password;

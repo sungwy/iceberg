@@ -29,6 +29,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Map;
 import org.apache.iceberg.EnvironmentContext;
+import org.apache.iceberg.catalog.SessionCatalog.SessionContext;
 import org.apache.iceberg.gcp.GCPAuthUtils;
 import org.apache.iceberg.gcp.GCPProperties;
 import org.apache.iceberg.io.CloseableGroup;
@@ -42,6 +43,7 @@ class PrefixedStorage implements AutoCloseable {
   private final String storagePrefix;
   private final GCPProperties gcpProperties;
   private final Map<String, String> propertiesWithUserAgent;
+  private final SessionContext sessionContext;
   private SerializableSupplier<Storage> storage;
   private CloseableGroup closeableGroup;
   private transient volatile Storage storageClient;
@@ -49,11 +51,20 @@ class PrefixedStorage implements AutoCloseable {
 
   PrefixedStorage(
       String storagePrefix, Map<String, String> properties, SerializableSupplier<Storage> storage) {
+    this(storagePrefix, properties, storage, null);
+  }
+
+  PrefixedStorage(
+      String storagePrefix,
+      Map<String, String> properties,
+      SerializableSupplier<Storage> storage,
+      SessionContext sessionContext) {
     Preconditions.checkArgument(
         !Strings.isNullOrEmpty(storagePrefix), "Invalid storage prefix: null or empty");
     Preconditions.checkArgument(null != properties, "Invalid properties: null");
     this.storagePrefix = storagePrefix;
     this.storage = storage;
+    this.sessionContext = sessionContext;
     this.gcpProperties = new GCPProperties(properties);
     this.propertiesWithUserAgent =
         ImmutableMap.<String, String>builder()
@@ -152,7 +163,8 @@ class PrefixedStorage implements AutoCloseable {
     // in most cases the convenient way, especially in GCP.
     // See javadoc of com.google.auth.oauth2.GoogleCredentials.getApplicationDefault()
     if (properties.oauth2Token().isPresent()) {
-      return GCPAuthUtils.oauth2CredentialsFromGcpProperties(properties, closeableGroup);
+      return GCPAuthUtils.oauth2CredentialsFromGcpProperties(
+          properties, closeableGroup, sessionContext);
     } else if (properties.noAuth()) {
       // Explicitly allow "no credentials" for testing purposes
       return NoCredentials.getInstance();

@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import org.apache.iceberg.CatalogProperties;
+import org.apache.iceberg.catalog.SessionCatalog.SessionContext;
 import org.apache.iceberg.gcp.GCPProperties;
 import org.apache.iceberg.io.CloseableGroup;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
@@ -43,6 +44,7 @@ import org.apache.iceberg.rest.responses.LoadCredentialsResponse;
 public class OAuth2RefreshCredentialsHandler
     implements OAuth2CredentialsWithRefresh.OAuth2RefreshHandler, AutoCloseable {
   private final Map<String, String> properties;
+  private final SessionContext sessionContext;
   private final String credentialsEndpoint;
   // will be used to refresh the OAuth2 token
   private final String catalogEndpoint;
@@ -51,7 +53,8 @@ public class OAuth2RefreshCredentialsHandler
   private AuthManager authManager;
   private AuthSession authSession;
 
-  private OAuth2RefreshCredentialsHandler(Map<String, String> properties) {
+  private OAuth2RefreshCredentialsHandler(
+      Map<String, String> properties, SessionContext sessionContext) {
     Preconditions.checkArgument(
         null != properties.get(GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIALS_ENDPOINT),
         "Invalid credentials endpoint: null");
@@ -61,6 +64,7 @@ public class OAuth2RefreshCredentialsHandler
         properties.get(GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIALS_ENDPOINT);
     this.catalogEndpoint = properties.get(CatalogProperties.URI);
     this.properties = properties;
+    this.sessionContext = sessionContext;
   }
 
   @SuppressWarnings("JavaUtilDate") // GCP API uses java.util.Date
@@ -105,7 +109,13 @@ public class OAuth2RefreshCredentialsHandler
   }
 
   public static OAuth2RefreshCredentialsHandler create(Map<String, String> properties) {
-    return new OAuth2RefreshCredentialsHandler(properties);
+    return create(properties, null);
+  }
+
+  /** Creates a handler that authenticates with the session context, unless it is null. */
+  public static OAuth2RefreshCredentialsHandler create(
+      Map<String, String> properties, SessionContext sessionContext) {
+    return new OAuth2RefreshCredentialsHandler(properties, sessionContext);
   }
 
   private RESTClient httpClient() {
@@ -118,7 +128,10 @@ public class OAuth2RefreshCredentialsHandler
                   .uri(catalogEndpoint)
                   .withHeaders(RESTUtil.configHeaders(properties))
                   .build();
-          authSession = authManager.catalogSession(rootClient, properties);
+          authSession =
+              sessionContext != null
+                  ? authManager.contextualSession(rootClient, properties, sessionContext)
+                  : authManager.catalogSession(rootClient, properties);
           client = rootClient.withAuthSession(authSession);
         }
       }

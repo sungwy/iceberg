@@ -93,6 +93,46 @@ public interface AuthManager extends AutoCloseable {
   }
 
   /**
+   * Returns the session of the user that a context describes.
+   *
+   * <p>A component that sends requests to the catalog, such as a table's FileIO, calls this method
+   * with the context that the table was loaded with. It can run on another node than the catalog,
+   * and must get a session that authenticates as the same user. The session therefore depends only
+   * on the arguments of this call, and not on those of an earlier one:
+   *
+   * <ul>
+   *   <li>Credentials come only from the context, under the same keys that {@link
+   *       #catalogSession(RESTClient, Map)} reads from the properties.
+   *   <li>The properties configure how the manager uses the credentials. Credentials in the
+   *       properties are the catalog's own identity and must not be used.
+   *   <li>If the context has no credentials that this manager can use, this method must throw
+   *       {@link org.apache.iceberg.exceptions.NotAuthorizedException}.
+   *   <li>{@link SessionCatalog.SessionContext#wrappedIdentity()} is not serialized and must not be
+   *       used.
+   * </ul>
+   *
+   * <p>Supporting this method is optional. The catalog calls {@link
+   * #contextualSession(SessionCatalog.SessionContext, AuthSession)}, so implementors that support
+   * this method must authenticate as the same user in both.
+   *
+   * <p>This method can be called concurrently, for any number of contexts, and without a prior call
+   * to {@link #catalogSession(RESTClient, Map)}. Implementors should cache the sessions and close
+   * them when they are no longer needed, as callers do neither.
+   *
+   * @param sharedClient a client for requests to the authorization server, if required
+   * @param properties the catalog's or the component's properties
+   * @param context the context of the user to authenticate
+   * @throws UnsupportedOperationException if this manager requires a parent session
+   */
+  default AuthSession contextualSession(
+      RESTClient sharedClient,
+      Map<String, String> properties,
+      SessionCatalog.SessionContext context) {
+    throw new UnsupportedOperationException(
+        getClass().getName() + " does not support contextual sessions without a parent session");
+  }
+
+  /**
    * Returns a new session targeting a specific table or view. The properties are the ones returned
    * by the table/view endpoint.
    *

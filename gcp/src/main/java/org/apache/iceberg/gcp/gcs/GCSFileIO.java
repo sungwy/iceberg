@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.apache.iceberg.catalog.SessionCatalog.SessionContext;
 import org.apache.iceberg.common.DynConstructors;
 import org.apache.iceberg.gcp.GCPProperties;
 import org.apache.iceberg.io.BulkDeletionFailureException;
@@ -46,6 +47,7 @@ import org.apache.iceberg.io.FileInfo;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.io.StorageCredential;
+import org.apache.iceberg.io.SupportsSessionContext;
 import org.apache.iceberg.io.SupportsStorageCredentials;
 import org.apache.iceberg.metrics.MetricsContext;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
@@ -72,7 +74,8 @@ import org.slf4j.LoggerFactory;
  * <p>See <a href="https://cloud.google.com/storage/docs/folders#overview">Cloud Storage
  * Overview</a>
  */
-public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
+public class GCSFileIO
+    implements DelegateFileIO, SupportsSessionContext, SupportsStorageCredentials {
   private static final Logger LOG = LoggerFactory.getLogger(GCSFileIO.class);
   private static final String DEFAULT_METRICS_IMPL =
       "org.apache.iceberg.hadoop.HadoopMetricsContext";
@@ -85,6 +88,7 @@ public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
   private SerializableMap<String, String> properties = null;
   // use modifiable collection for Kryo serde
   private volatile List<StorageCredential> storageCredentials = Lists.newArrayList();
+  private SessionContext sessionContext = null;
   private transient volatile Map<String, PrefixedStorage> storageByPrefix;
   private transient volatile ScheduledFuture<?> refreshFuture;
   // don't schedule refresh on deserialized copies
@@ -197,7 +201,8 @@ public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
 
           localStorageByPrefix.put(
               ROOT_STORAGE_PREFIX,
-              new PrefixedStorage(ROOT_STORAGE_PREFIX, properties, storageSupplier));
+              new PrefixedStorage(
+                  ROOT_STORAGE_PREFIX, properties, storageSupplier, sessionContext));
           storageCredentials.stream()
               .filter(c -> c.prefix().startsWith(ROOT_STORAGE_PREFIX))
               .collect(Collectors.toList())
@@ -214,7 +219,8 @@ public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
                         new PrefixedStorage(
                             storageCredential.prefix(),
                             propertiesWithCredentials,
-                            storageSupplier));
+                            storageSupplier,
+                            sessionContext));
                   });
           this.storageByPrefix = localStorageByPrefix;
           scheduleCredentialRefresh();
@@ -258,7 +264,7 @@ public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
     }
 
     try (OAuth2RefreshCredentialsHandler handler =
-        OAuth2RefreshCredentialsHandler.create(properties)) {
+        OAuth2RefreshCredentialsHandler.create(properties, sessionContext)) {
       List<StorageCredential> refreshed =
           handler.fetchCredentials().credentials().stream()
               .filter(c -> c.prefix().startsWith(ROOT_STORAGE_PREFIX))
@@ -389,5 +395,15 @@ public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
   @Override
   public List<StorageCredential> credentials() {
     return ImmutableList.copyOf(storageCredentials);
+  }
+
+  @Override
+  public void setSessionContext(SessionContext context) {
+    this.sessionContext = context;
+  }
+
+  @Override
+  public SessionContext sessionContext() {
+    return sessionContext;
   }
 }

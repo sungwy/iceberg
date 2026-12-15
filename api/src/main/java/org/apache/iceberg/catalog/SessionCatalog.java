@@ -18,6 +18,8 @@
  */
 package org.apache.iceberg.catalog;
 
+import java.io.Serializable;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -29,16 +31,22 @@ import org.apache.iceberg.exceptions.NamespaceNotEmptyException;
 import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.exceptions.NoSuchTableException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 
 /** A Catalog API for table and namespace operations that includes session context. */
 public interface SessionCatalog {
-  /** Context for a session. */
-  final class SessionContext {
+  /**
+   * Context for a session.
+   *
+   * <p>The serialized form contains the credentials but not {@link #wrappedIdentity()}.
+   */
+  final class SessionContext implements Serializable {
     private final String sessionId;
     private final String identity;
+    // use modifiable maps for Kryo serde
     private final Map<String, String> credentials;
     private final Map<String, String> properties;
-    private final Object wrappedIdentity;
+    private final transient Object wrappedIdentity;
 
     public static SessionContext createEmpty() {
       return new SessionContext(UUID.randomUUID().toString(), null, null, ImmutableMap.of());
@@ -60,8 +68,8 @@ public interface SessionCatalog {
         Object wrappedIdentity) {
       this.sessionId = sessionId;
       this.identity = identity;
-      this.credentials = credentials;
-      this.properties = properties;
+      this.credentials = credentials != null ? Maps.newHashMap(credentials) : null;
+      this.properties = properties != null ? Maps.newHashMap(properties) : null;
       this.wrappedIdentity = wrappedIdentity;
     }
 
@@ -95,7 +103,7 @@ public interface SessionCatalog {
      * @return a credential string
      */
     public Map<String, String> credentials() {
-      return credentials;
+      return credentials != null ? Collections.unmodifiableMap(credentials) : null;
     }
 
     /**
@@ -104,7 +112,7 @@ public interface SessionCatalog {
      * @return a map of properties
      */
     public Map<String, String> properties() {
-      return properties;
+      return properties != null ? Collections.unmodifiableMap(properties) : null;
     }
 
     /**
